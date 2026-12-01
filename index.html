@@ -266,7 +266,7 @@
               <div id="tooltip-quota-bar" class="h-full bg-amber-400 transition-all duration-300" style="width: 0%"></div>
             </div>
             <p id="tooltip-quota-msg" class="text-[10px] text-slate-300 leading-snug">
-              5 updates remaining today. Auto-updates every 30 mins.
+              5 updates remaining today. Auto-updates every 10 mins.
             </p>
           </div>
         </div>
@@ -1550,13 +1550,13 @@
         } else if (!currentUser) {
           pill.textContent = "Sign In Needed";
           bar.style.width = "0%";
-          msg.textContent = "Sign in to get 5 manual live updates/day (auto-updates every 30m).";
+          msg.textContent = "Sign in to get 5 manual live updates/day (auto-updates every 10m).";
         } else {
           const remaining = Math.max(0, MAX_DAILY_MANUAL_FETCHES - dailyUsed);
           pill.textContent = `${dailyUsed} / ${MAX_DAILY_MANUAL_FETCHES} used`;
           bar.style.width = `${Math.min(100, (dailyUsed / MAX_DAILY_MANUAL_FETCHES) * 100)}%`;
           bar.className = remaining === 0 ? "h-full bg-rose-400 transition-all duration-300" : "h-full bg-amber-400 transition-all duration-300";
-          if (remaining === 0) msg.textContent = "0 remaining today. Live rates still auto-update every 30 mins.";
+          if (remaining === 0) msg.textContent = "0 remaining today. Live rates still auto-update every 10 mins.";
           else if (minsLeft > 0) msg.textContent = `${remaining} left today • Cooldown: ${minsLeft}m.`;
           else msg.textContent = `${remaining} of ${MAX_DAILY_MANUAL_FETCHES} manual updates remaining today.`;
         }
@@ -1592,7 +1592,7 @@
         currentUser = sessionData?.session?.user ?? null;
         updateAuthHeaderUI();
 
-        const ratesRes = await supabaseClient.from("gold_rates_history").select("*").order("fetched_at", { ascending: false }).limit(350);
+        const ratesRes = await supabaseClient.from("gold_rates_history").select("*").order("fetched_at", { ascending: false }).limit(720);
         if (ratesRes.error) throw ratesRes.error;
         appState.history = ratesRes.data ?? [];
         if (appState.history.length > 0) {
@@ -1648,8 +1648,47 @@
       }
     }
 
+    let freshnessBusy = false;
+    let freshnessStarted = false;
+
+    // Cheap check: reads only the newest row. Reloads everything only when a newer row exists,
+    // so open pages catch up even if realtime delivery silently fails.
+    async function checkForNewerRow() {
+      if (freshnessBusy || isDemoMode || !supabaseClient) return;
+      freshnessBusy = true;
+      try {
+        const { data, error } = await supabaseClient
+          .from("gold_rates_history")
+          .select("id, fetched_at")
+          .order("fetched_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (error || !data) return;
+        const current = appState.history?.[0];
+        if (!current || String(current.id) !== String(data.id)) {
+          await fetchDashboardData();
+        } else if (scenarioOverride === "actual") {
+          const el = document.getElementById("updated-time-badge");
+          if (el) el.textContent = timeAgo(current.fetched_at);
+        }
+      } catch (_e) {
+        // ignore, next tick retries
+      } finally {
+        freshnessBusy = false;
+      }
+    }
+
+    function startFreshnessCheck() {
+      if (freshnessStarted) return;
+      freshnessStarted = true;
+      setInterval(() => { if (!document.hidden) checkForNewerRow(); }, 60000);
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) checkForNewerRow(); });
+      window.addEventListener("focus", checkForNewerRow);
+    }
+
     function setupBackgroundSync() {
       if (!supabaseClient) return;
+      startFreshnessCheck();
       try {
         if (window.self !== window.top) {
           startPollingFallback();
@@ -1919,7 +1958,7 @@
       }
       if (!isDemoMode && supabaseClient && currentUser && getDailyFetchCount() >= MAX_DAILY_MANUAL_FETCHES) {
         updateRefreshCooldownUI();
-        showToast("Daily Limit Reached (5/5)", "You've used all 5 manual updates today. Live rates still auto-update every 30 mins!", "info");
+        showToast("Daily Limit Reached (5/5)", "You've used all 5 manual updates today. Live rates still auto-update every 10 mins!", "info");
         return;
       }
       const minsLeft = getRemainingCooldownMins();

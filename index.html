@@ -332,6 +332,10 @@
         <span>Global Gold: <strong id="board-xau" class="text-slate-200">—</strong></span>
         <span class="text-slate-700">|</span>
         <span id="updated-time-badge" class="font-sans text-slate-400">Just now</span>
+        <span id="rate-mode-wrap" class="hidden items-center gap-4">
+          <span class="text-slate-700">|</span>
+          <span id="rate-mode-badge" class="font-sans text-slate-400"></span>
+        </span>
       </div>
     </section>
 
@@ -1177,7 +1181,8 @@
     const STORAGE_ANON_KEY = "goldbuddy_supabase_anon_key";
     const STORAGE_RATES_CACHE_KEY = "goldbuddy_cached_rates_v1";
     const MAX_FORECAST_DAYS = 15;
-    const FETCH_COOLDOWN_MS = 30 * 60 * 1000;
+    const COOLDOWN_MINS = 10; // manual button cooldown, counted from the last manual fetch only
+    const FETCH_COOLDOWN_MS = COOLDOWN_MINS * 60 * 1000;
     const MAX_DAILY_MANUAL_FETCHES = 5;
 
     let supabaseClient = null;
@@ -1420,8 +1425,9 @@
 
     function getRemainingCooldownMins() {
       if (isDemoMode || !supabaseClient) return 0;
-      const latestRow = appState.history?.[0];
-      const lastDbTs = latestRow?.fetched_at ? new Date(latestRow.fetched_at).getTime() : 0;
+      // Cron rows must not start the button timer, so only the newest manual-tagged row counts.
+      const latestManualRow = (appState.history || []).find((r) => r?.ai_analysis?.meta?.trigger === "manual");
+      const lastDbTs = latestManualRow?.fetched_at ? new Date(latestManualRow.fetched_at).getTime() : 0;
       const lastLocalTs = Number(localStorage.getItem("goldbuddy_last_fetch_ts") || 0);
       const newestTs = Math.max(lastDbTs, lastLocalTs);
       if (!newestTs) return 0;
@@ -1431,7 +1437,7 @@
     }
 
     function renderDuckPushingEggIcon(minsLeft) {
-      const progress = Math.min(1, Math.max(0.05, (30 - minsLeft) / 30));
+      const progress = Math.min(1, Math.max(0.05, (COOLDOWN_MINS - minsLeft) / COOLDOWN_MINS));
       const almostReady = minsLeft <= 5;
       const eggX = (12.5 - progress * 4.5).toFixed(1);
       const eggColor = almostReady ? "#FEF08A" : "#FDE047";
@@ -1508,7 +1514,7 @@
         if (minsLeft > 0) {
           hgStage.classList.remove("hidden");
           hgStage.classList.add("flex");
-          const progress = Math.min(1, Math.max(0.08, (30 - minsLeft) / 30));
+          const progress = Math.min(1, Math.max(0.08, (COOLDOWN_MINS - minsLeft) / COOLDOWN_MINS));
           const almostReady = minsLeft <= 5;
           const topH = (1 - progress) * 10;
           const botH = progress * 11;
@@ -2010,6 +2016,25 @@
       document.getElementById("board-usd").textContent = `₹${Number(latest.usd_inr || 93.49).toFixed(2)}`;
       document.getElementById("board-xau").textContent = `$${Number(latest.xau_usd || 3774).toLocaleString("en-US")}/oz`;
       document.getElementById("updated-time-badge").textContent = scenarioOverride !== "actual" ? "Preview Mode" : timeAgo(latest.fetched_at);
+      {
+        const modeWrap = document.getElementById("rate-mode-wrap");
+        const modeEl = document.getElementById("rate-mode-badge");
+        if (modeWrap && modeEl) {
+          const meta = latest.ai_analysis?.meta || {};
+          const isEst = meta.rate_mode === "live_estimate" || meta.rate_mode === "calculated_estimate";
+          const at = meta.anchor_at
+            ? new Date(meta.anchor_at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })
+            : "";
+          let text = "";
+          if (scenarioOverride === "actual" && meta.rate_mode) {
+            text = isEst ? (at ? `Live estimate · board updated ${at}` : "Live estimate") : "Board rate";
+          }
+          modeEl.textContent = text;
+          modeEl.className = "font-sans " + (isEst ? "text-amber-400" : "text-slate-400");
+          modeWrap.classList.toggle("hidden", !text);
+          modeWrap.classList.toggle("flex", !!text);
+        }
+      }
 
       const main22 = includeGst ? latest.rate_22k_with_gst : latest.rate_22k_gram;
       const alt22 = includeGst ? latest.rate_22k_gram : latest.rate_22k_with_gst;
